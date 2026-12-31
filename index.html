@@ -15,15 +15,30 @@
   canvas { display: block; width: 100vw; height: 100dvh; touch-action: manipulation; }
   #hi, #start { position: fixed; left: 0; right: 0; text-align: center; color: #ffe9b8;
     font: 600 clamp(15px, 2.4vmin, 26px)/1.4 ui-monospace, Menlo, Consolas, "Apple SD Gothic Neo", "Malgun Gothic", monospace; }
-  #hi { bottom: calc(2.5dvh + env(safe-area-inset-bottom)); margin: 0; opacity: 0; transition: opacity 1.5s;
+  #hi { bottom: calc(62px + env(safe-area-inset-bottom)); margin: 0; opacity: 0; transition: opacity 1.5s;
     pointer-events: none; text-shadow: 0 0 6px #000, 0 0 14px #000; }
   #hi.on { opacity: 1; }
+  #say { position: fixed; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+    display: flex; width: min(420px, calc(100vw - 32px)); box-sizing: border-box; border: 1px solid #ffe9b855;
+    border-radius: 8px; background: #04050fcc; }
+  #say:focus-within { border-color: #ffe9b8; }
+  #say input, #say button { height: 42px; border: 0; background: none; color: #ffe9b8;
+    font: 16px ui-monospace, Menlo, Consolas, "Apple SD Gothic Neo", "Malgun Gothic", monospace; }
+  #say input { flex: 1; min-width: 0; padding: 0 14px; outline: 0; }
+  #say input::placeholder { color: #ffe9b899; }
+  #say button { padding: 0 18px; font-weight: 700; cursor: pointer; border-left: 1px solid #ffe9b855; border-radius: 0 7px 7px 0; }
+  #say button:hover, #say button:focus-visible { background: #ffe9b8; color: #04050f; outline: 0; }
+  @media (max-height: 500px) { #hi { display: none; } #say { bottom: 2px; } #say input, #say button { height: 34px; } }
   #start { inset: 0; border: 0; background: #04050fcc; cursor: pointer; }
 </style>
 </head>
 <body>
 <canvas id="c" role="img" aria-label="롯데월드타워 새해 불꽃놀이 애니메이션"></canvas>
 <p id="hi">새해 복 많이 받으세요!</p>
+<form id="say" autocomplete="off">
+  <input name="text" maxlength="20" placeholder="불꽃으로 쏠 글자" aria-label="불꽃으로 쏠 글자 (최대 20자)" enterkeyhint="send">
+  <button>발사</button>
+</form>
 <button id="start" hidden>눌러서 불꽃놀이 시작 (화면이 번쩍여요)</button>
 <script>
 // fireworks.py의 웹 버전. 화면을 누르면 그 자리에 불꽃이 터진다.
@@ -51,7 +66,7 @@ const layer = () => { const c = document.createElement("canvas"); return [c, c.g
 const [baseC, baseX] = layer(), [fineC, fineX] = layer(), [dotC, dotX] = layer(), [maskC, maskX] = layer();
 
 let S, W, H, hz, u, half, sw, sh, bg, bld, tower, trail, smoke, img, lit, baseI, fineI;
-let parts = [], cues = [], t = -10;
+let parts = [], cues = [], t = -10, textUntil = -Infinity, haze = 1.2;
 
 const now = new Date();
 const year = now.getFullYear() + (now.getMonth() >= 6 ? 1 : 0);
@@ -167,6 +182,56 @@ function sky(at, r) {
   const far = max(12, min(half - 6, 75)), x = half + pick([-1, 1]) * rnd(min(16, far - 4), far);
   cue(at, shell, x, rnd(12, 42), min(r, half * .6), kind === "willow" ? GOLD : pick(COLORS), 1, kind);
 }
+// ---------- 글자 불꽃 ----------
+function wrap(text, n) {                               // 약 n줄로 나누기 (단어 우선, 긴 단어는 자른다)
+  const width = ceil([...text].length / n), lines = [""];
+  for (const word of text.split(" ")) {
+    const last = lines.at(-1);
+    if (!last || [...last].length + 1 + [...word].length <= width) lines[lines.length - 1] = last ? last + " " + word : word;
+    else lines.push(word);
+  }
+  return lines.flatMap(l => {
+    const c = [...l], out = [];
+    for (let i = 0; i < c.length; i += width) out.push(c.slice(i, i + width).join(""));
+    return out;
+  });
+}
+function textPoints(text, cy) {                        // 글자를 점 좌표로 (화면 단위)
+  const [c, x] = layer(), font = px => `800 ${px}px "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif`;
+  x.font = font(100);
+  const { lines, F } = [1, 2, 3].map(n => {
+    const lines = wrap(text, n), w = max(...lines.map(l => x.measureText(l).width)) / 100;
+    return { lines, F: min(44 * u / lines.length / 1.15, W * 2 * .92 / w) };
+  }).reduce((a, b) => b.F > a.F * 1.1 ? b : a);
+  const q = max(1, Math.round(F / 40)), f = F / q, lh = f * 1.15;  // q: 점 간격
+  c.width = ceil(W * 2 / q); c.height = ceil(lh * lines.length + 4);
+  x.font = font(f); x.textAlign = "center"; x.textBaseline = "middle";
+  lines.forEach((l, i) => x.fillText(l, c.width / 2, lh * (i + .5) + 2));
+  const a = x.getImageData(0, 0, c.width, c.height).data, out = [], y0 = Math.round(cy * u * 2 - c.height * q / 2);
+  for (let j = 0; j < c.height; j++) for (let i = 0; i < c.width; i++)
+    if (a[(j * c.width + i) * 4 + 3] > 130) out.push([(i * q + .5) / u / 2, (y0 + j * q + .5) / u / 2]);
+  return out;
+}
+function writeText(text, cy) {
+  const pts = textPoints(text, cy), [a, b] = [pick(COLORS), pick([WHITE, ...COLORS])];
+  const xs = pts.map(p => p[0]), lo = min(...xs), span = max(...xs) - lo || 1;
+  for (const [x, y] of pts) {
+    const m = (x - lo) / span;
+    parts.push({ x: half, y: cy, x0: half, y0: cy, tx: x, ty: y, vx: 0, vy: 0, drag: 0, grav: 0, long: 0, glyph: 0,
+      // 일부만 먼저 줄기로 뻗고, 나머지는 자리 잡은 뒤 켜져 글자를 완성한다
+      delay: Math.random() < .12 ? 0 : rnd(.4, .8), age: 0, life: rnd(4.2, 5), color: a.map((v, i) => (v * (1 - m) + b[i] * m) * .8 + .25) });
+  }
+}
+function say(text) {
+  // 앞 글자가 끝난 뒤 차례로, 0시 직전의 카운트다운은 가리지 않게
+  let at = max(t, textUntil);
+  if (at > -17 && at < 3.5) at = 3.5;
+  const cy = 15, rise = 1.2, d = BASE - cy;
+  cue(at, () => spawn(half, BASE, 0, -2 * d / rise, 0, 2 * d / rise ** 2, rise, WHITE));
+  cue(at + rise, writeText, text, cy);
+  textUntil = at + rise + 4.6;
+}
+
 const cue = (at, fn, ...args) => cues.push({ at, fn, args });
 
 function program(t0, opening) {
@@ -196,7 +261,8 @@ function step(d) {
   if (before < 0 && t >= 0) { t = 0; program(0, true); }
   const due = cues.filter(c => c.at <= t);
   cues = cues.filter(c => c.at > t);
-  for (const c of due) c.fn(...c.args);
+  const reading = t < textUntil;                       // 글자가 떠 있는 동안 하늘을 비워 둔다
+  for (const c of due) if (!reading || ![crown, shell, burst].includes(c.fn)) c.fn(...c.args);
 
   trail.forEach((b, i) => {
     const k = exp(-d / [.3, .8][i]);
@@ -207,11 +273,15 @@ function step(d) {
     const x0 = p.x, y0 = p.y, k = exp(-p.drag * d);
     p.vx *= k; p.vy = p.vy * k + p.grav * d;
     p.x += p.vx * d; p.y += p.vy * d; p.age += d;
+    if (p.tx) {                                        // 글자 불꽃: 목표 자리로 퍼졌다가 천천히 내려온다
+      const e = p.age > 1.2 ? 1 : 1 - exp(-4.5 * p.age), fall = max(0, p.age - 2.5) ** 2 * .7;
+      p.x = p.x0 + (p.tx - p.x0) * e; p.y = p.y0 + (p.ty - p.y0) * e + fall;
+    }
     const a = p.age / p.life;
     if (p.age < p.delay || a >= 1) continue;
     const fade = min(1, 2.2 * (1 - a)) * (a > .55 ? rnd(.35, 1.2) : 1) * 1.5, hot = max(0, 1 - a * 3) * .6;
     p.now = p.color.map(c => (c * (1 - hot) + hot) * fade);
-    const n = min(24, floor(max(abs(p.x - x0), abs(p.y - y0)) * u * 2) + 1), b = trail[p.long];
+    const n = min(48, floor(max(abs(p.x - x0), abs(p.y - y0)) * u * 2) + 1), b = trail[p.long];
     for (let s = 1; s <= n; s++) {
       const x = floor((x0 + (p.x - x0) * s / n) * u * 2), y = floor((y0 + (p.y - y0) * s / n) * u * 2);
       if (x < 0 || x >= W2 || y < 0 || y >= floorY) continue;
@@ -263,9 +333,10 @@ function render(d) {
   }
   for (let i = 0; i < 3; i++) amb[i] /= W2 * hz * 2;
   const glow = blur(small), keep = .4 ** d;
+  haze += ((parts.some(p => p.tx) ? .4 : 1.2) - haze) * min(1, d * 5);  // 글자가 뜨면 번짐을 줄여 또렷하게
   for (let i = 0; i < smoke.length; i++) {
     smoke[i] = smoke[i] * keep + glow[i] * (1 - keep);
-    glow[i] = glow[i] * 1.2 + smoke[i] * .8;
+    glow[i] = glow[i] * haze + smoke[i] * haze * .65;
   }
   for (let y = 0; y < hz; y++) {
     const gy = clamp((y - 1.5) / 4, 0, sh - 1.001), y1 = floor(gy), fy = gy - y1, yn = min(sh - 1, y1 + 1);
@@ -292,7 +363,7 @@ function render(d) {
   if (t < 0) {
     const s = ceil(-t), z = v => String(v).padStart(2, "0");
     if (t >= -10) drawText(String(s), H * .13, W * .5, H * .17, [1.6, 1.3, .8].map(c => c * (.45 + .55 * (-t % 1))));
-    else drawText(`${z(floor(s / 3600))}:${z(floor(s / 60) % 60)}:${z(s % 60)}`, H * .13, W * .7, H * .1, [.75, .7, .6]);
+    else if (t > textUntil) drawText(`${z(floor(s / 3600))}:${z(floor(s / 60) % 60)}:${z(s % 60)}`, H * .13, W * .7, H * .1, [.75, .7, .6]);
   }
   for (let j = 0; j < hz * W * 3; j++) lit[j] += img[j];
 
@@ -311,11 +382,11 @@ function render(d) {
   hi.classList.toggle("on", greet);
   if (greet) {
     const c = [2.2, 1.7, .9].map(v => v * (.85 + .15 * sin(t * 5)));
-    if (W > H) drawText(`HAPPY NEW YEAR ${year}`, hz + n * .4, W * .92, n * .5, c);
+    if (W > H) drawText(`HAPPY NEW YEAR ${year}`, hz + n * .27, W * .92, n * .4, c);
     else {                                             // 세로 화면은 두 줄로
       const k = max(1, floor(min(W * .9 / 53, n * .25 / 5)));
-      drawText("HAPPY NEW YEAR", hz + n * .22, 0, 0, c, k);
-      drawText(String(year), hz + n * .22 + 7 * k, 0, 0, c, k);
+      drawText("HAPPY NEW YEAR", hz + n * .15, 0, 0, c, k);
+      drawText(String(year), hz + n * .15 + 7 * k, 0, 0, c, k);
     }
   }
 
@@ -357,6 +428,14 @@ addEventListener("resize", resize);
 cv.addEventListener("pointerdown", e => {
   const y = e.clientY / S / u;
   if (y < BASE) burst(e.clientX / S / u, y, rnd(10, 16), pick(COLORS), 1.2, pick(["peony", "pistil"]));
+});
+document.getElementById("say").addEventListener("submit", e => {
+  e.preventDefault();
+  const input = e.target.elements.text, text = input.value.trim().replace(/\s+/g, " ");
+  if (!text) return input.focus();
+  say(text);
+  input.value = "";
+  if (matchMedia("(pointer: coarse)").matches) input.blur();  // 휴대폰 키보드를 내려 하늘이 보이게
 });
 resize();
 if (matchMedia("(prefers-reduced-motion: reduce)").matches) {  // 움직임에 민감하면 직접 시작
