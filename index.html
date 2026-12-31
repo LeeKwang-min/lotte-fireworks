@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Happy New Year 2027 🎆</title>
+<meta name="description" content="새해 복 많이 받으세요! 롯데월드타워 새해 불꽃놀이">
+<meta name="theme-color" content="#04050f">
+<meta property="og:title" content="Happy New Year 2027 🎆">
+<meta property="og:description" content="새해 복 많이 받으세요! 롯데월드타워 새해 불꽃놀이">
+<meta property="og:image" content="https://leekwang-min.github.io/lotte-fireworks/preview.png">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎆</text></svg>">
+<style>
+  html, body { margin: 0; height: 100%; background: #04050f; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100dvh; touch-action: manipulation; }
+  #hi, #start { position: fixed; left: 0; right: 0; text-align: center; color: #ffe9b8;
+    font: 600 clamp(15px, 2.4vmin, 26px)/1.4 ui-monospace, Menlo, Consolas, "Apple SD Gothic Neo", "Malgun Gothic", monospace; }
+  #hi { bottom: calc(2.5dvh + env(safe-area-inset-bottom)); margin: 0; opacity: 0; transition: opacity 1.5s;
+    pointer-events: none; text-shadow: 0 0 6px #000, 0 0 14px #000; }
+  #hi.on { opacity: 1; }
+  #start { inset: 0; border: 0; background: #04050fcc; cursor: pointer; }
+</style>
+</head>
+<body>
+<canvas id="c" role="img" aria-label="롯데월드타워 새해 불꽃놀이 애니메이션"></canvas>
+<p id="hi">새해 복 많이 받으세요!</p>
+<button id="start" hidden>눌러서 불꽃놀이 시작 (화면이 번쩍여요)</button>
+<script>
+// fireworks.py의 웹 버전. 화면을 누르면 그 자리에 불꽃이 터진다.
+// 주소 뒤에 ?midnight 를 붙이면 실제 새해 0시에 맞춰 시작한다.
+const HORIZON = .8, TOP = 27, BASE = 80, FINALE = 42, END = 56;  // 화면 높이 = 100 단위
+const WHITE = [1, .95, .85], GOLD = [1, .68, .25], PINK = [1, .25, .5], RED = [1, .15, .15],
+  BLUE = [.35, .58, 1], CYAN = [.25, 1, .85], VIOLET = [.7, .3, 1], GREEN = [.35, 1, .35];
+const COLORS = [GOLD, PINK, RED, BLUE, CYAN, VIOLET, GREEN];
+const FONT = {
+  0: "### #.# #.# #.# ###", 1: ".#. ##. .#. .#. ###", 2: "### ..# ### #.. ###", 3: "### ..# ### ..# ###",
+  4: "#.# #.# ### ..# ..#", 5: "### #.. ### ..# ###", 6: "### #.. ### #.# ###", 7: "### ..# ..# .#. .#.",
+  8: "### #.# ### #.# ###", 9: "### #.# ### ..# ###", ":": ". # . # .", " ": ".. .. .. .. ..",
+  H: "#.# #.# ### #.# #.#", A: ".#. #.# ### #.# #.#", P: "### #.# ### #.. #..", Y: "#.# #.# .#. .#. .#.",
+  N: "#..# ##.# #.## #..# #..#", E: "### #.. ##. #.. ###", W: "#...# #...# #.#.# ##.## #...#", R: "##. #.# ##. #.# #.#",
+};
+const { exp, sin, cos, min, max, floor, ceil, sqrt, abs, PI } = Math;
+const rnd = (a, b) => a + Math.random() * (b - a);
+const pick = a => a[floor(Math.random() * a.length)];
+const clamp = (v, a, b) => max(a, min(b, v));
+const halfWidth = h => 1.6 + 4.6 * (1 - h ** 1.6);
+
+const cv = document.getElementById("c"), ctx = cv.getContext("2d");
+const hi = document.getElementById("hi"), startBtn = document.getElementById("start");
+const layer = () => { const c = document.createElement("canvas"); return [c, c.getContext("2d")]; };
+const [baseC, baseX] = layer(), [fineC, fineX] = layer(), [dotC, dotX] = layer(), [maskC, maskX] = layer();
+
+let S, W, H, hz, u, half, sw, sh, bg, bld, tower, trail, smoke, img, lit, baseI, fineI;
+let parts = [], cues = [], t = -10;
+
+const now = new Date();
+const year = now.getFullYear() + (now.getMonth() >= 6 ? 1 : 0);
+const midnight = new URLSearchParams(location.search).has("midnight") && now.getMonth() >= 6
+  ? new Date(year, 0, 1).getTime() : 0;
+document.title = `Happy New Year ${year} 🎆`;
+
+// ---------- 배경 ----------
+function resize() {
+  const w = innerWidth, h = innerHeight, dpr = min(devicePixelRatio || 1, 3);
+  S = max(3, Math.round(min(w / 200, h / 125)));       // 네모 한 칸의 크기(px)
+  W = ceil(w / S); H = ceil(h / S);
+  const D = max(2, Math.round(S * dpr / 2)) * 2;       // 실제 화면 픽셀 기준
+  cv.width = W * D; cv.height = H * D;
+  cv.style.width = W * S + "px"; cv.style.height = H * S + "px";
+  u = H / 100; hz = floor(H * HORIZON); half = W / u / 2;
+  sw = ceil(W / 4); sh = ceil(H / 4);
+  baseC.width = W; baseC.height = H; fineC.width = W * 2; fineC.height = H * 2;
+  dotC.width = maskC.width = cv.width; dotC.height = maskC.height = cv.height;
+  baseI = baseX.createImageData(W, H); fineI = fineX.createImageData(W * 2, H * 2);
+  img = new Float32Array(W * H * 3); lit = new Float32Array(W * H * 3);
+  trail = [0, 1].map(() => new Float32Array(W * H * 12));
+  smoke = new Float32Array(sw * sh * 3);
+
+  const [tile, tx] = layer(), q = D / 2;               // 불꽃을 점으로 끊어 보이게 하는 무늬
+  tile.width = tile.height = q;
+  tx.beginPath(); tx.arc(q / 2, q / 2, q * .42, 0, 7); tx.fill();
+  maskX.fillStyle = maskX.createPattern(tile, "repeat");
+  maskX.fillRect(0, 0, maskC.width, maskC.height);
+
+  let seed = 2027;                                     // 도시 모습은 항상 같게
+  const R = (a = 0, b = 1) => {
+    seed = seed + 0x6D2B79F5 | 0;
+    let z = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    z = z + Math.imul(z ^ z >>> 7, 61 | z) ^ z;
+    return a + ((z ^ z >>> 14) >>> 0) / 4294967296 * (b - a);
+  };
+  bg = new Float32Array(W * H * 3); bld = new Uint8Array(W * H);
+  const put = (x, y, c, k = 1) => { for (let i = 0; i < 3; i++) bg[(y * W + x) * 3 + i] = c[i] * k; };
+  for (let y = 0; y < hz; y++) for (let x = 0; x < W; x++) {
+    const f = (y / hz) ** 2, star = y < hz * .8 && R() < .004 ? R(0, .45) : 0;
+    put(x, y, [.012 + .088 * f + star, .016 + .054 * f + star, .05 + .09 * f + star]);
+  }
+  const cx = W / 2;
+  const building = (x0, w, h, tone, rate) => {
+    const top = floor(hz - h);
+    for (let y = top; y < hz; y++) for (let x = max(0, floor(x0)); x < min(W, floor(x0 + w)); x++) {
+      const on = (y - top) % 2 && (x - floor(x0)) % 3 && R() < rate;
+      on ? put(x, y, [.62, .47, .25], R(.4, 1)) : put(x, y, tone);
+      bld[y * W + x] = 1;
+    }
+  };
+  for (const [lo, hi, tone, rate] of [[7, 17, [.04, .04, .075], .25], [3, 10, [.025, .025, .045], .4]])
+    for (let x = 0; x < W;) {
+      const w = R(4, 9) * u, near = abs(x + w / 2 - cx) < 16 * u;
+      building(x, w, R(lo, hi) * u * (near ? .5 : 1), tone, rate);
+      x += w + R(0, 2) * u;
+    }
+  building(cx + 11 * u, 21 * u, 7 * u, [.05, .05, .10], .55);    // 롯데월드몰
+  building(cx - 27 * u, 7 * u, 14 * u, [.07, .065, .09], .6);    // 롯데호텔
+  for (const [dx, h] of [[-17, 6], [-14.5, 9], [-12, 7], [-9.5, 5]])  // 매직아일랜드
+    for (let i = 0; i < h * u; i++) {
+      const s = clamp((h * u - i) / (3 * u), .4, 1.1) * u;
+      for (let x = max(0, floor(cx + dx * u - s)); x <= min(W - 1, cx + dx * u + s); x++)
+        put(x, hz - 1 - i, [.16, .11, .17]);
+    }
+  for (let x = 0; x < W; x++) put(x, hz - 1, R() < .6 ? [.75, .5, .18] : [.2, .12, .05]);
+
+  tower = [];
+  for (let y = 0; y < hz; y++) for (let x = 0; x < W; x++) {
+    const h = (BASE - (y + .5) / u) / (BASE - TOP), off = abs(x + .5 - cx) / u;
+    if (h < 0 || h > 1 || off >= max(halfWidth(h), .75 / u) || (h > .91 && off < .55)) continue;
+    tower.push({ i: y * W + x, h, shade: 1 - .55 * off / halfWidth(h),
+      beam: off < max(.35, .6 / u), win: R() * (y % 2 ? 1 : .55) });
+    bld[y * W + x] = 0;
+  }
+}
+
+// ---------- 불꽃 ----------
+function spawn(x, y, vx, vy, drag, grav, life, color, long = 0, glyph = 0, delay = 0) {
+  if (parts.length < 6000)
+    parts.push({ x, y, vx, vy, drag, grav, life, color, long, delay, age: 0, glyph: glyph && pick("***+x") });
+}
+function burst(x, y, r, color, dense = 1, kind = "peony") {
+  const n = max(16, floor(r * u * 2 * dense)), k = 1.9, long = kind === "willow" ? 1 : 0;
+  for (let i = 0; i < n; i++) {
+    const a = (i + rnd(-.25, .25)) * 2 * PI / n, z = rnd(-.75, .75);
+    const s = (kind === "ring" ? 1 : sqrt(1 - z * z)) * rnd(.93, 1.07) * r * k;
+    // 중심에서는 4줄기 중 1줄기만 보이고, 바깥으로 갈수록 나머지가 나타난다
+    const from = [.06, .55, .32, .55][i % 4];
+    spawn(x, y, cos(a) * s, sin(a) * s * (kind === "ring" ? .4 : 1), k, long ? 7 : 4,
+      rnd(.7, 1) * (long ? 3.4 : 2.1), color, long, Math.random() < .6, -Math.log(1 - from) / k);
+  }
+  if (kind === "pistil") burst(x, y, r * .4, pick(COLORS));
+}
+function shell(x, y, ...rest) {
+  const rise = 1.2, d = BASE - y;
+  spawn(x, BASE, 0, -2 * d / rise, 0, 2 * d / rise ** 2, rise, GOLD);
+  cue(t + rise, burst, x, y, ...rest);
+}
+function side(h, color, power = 1) {
+  const y = BASE - h * (BASE - TOP);
+  for (const d of [-1, 1]) for (let i = 0; i < 3; i++)
+    spawn(half + d * halfWidth(h), y + rnd(-.3, .3), d * rnd(11, 17) * power * 1.7, rnd(-14, -11),
+      1.5, 15, rnd(1.1, 1.6), color, 0, Math.random() < .3);
+}
+function crown(color, r = 21, dense = 1.2) {
+  burst(half, TOP, r, color, dense);
+  burst(half, TOP, r * .5, WHITE, .7);
+}
+function sky(at, r) {
+  const kind = pick(["peony", "peony", "pistil", "ring", "willow"]);
+  const far = max(12, min(half - 6, 75)), x = half + pick([-1, 1]) * rnd(min(16, far - 4), far);
+  cue(at, shell, x, rnd(12, 42), min(r, half * .6), kind === "willow" ? GOLD : pick(COLORS), 1, kind);
+}
+const cue = (at, fn, ...args) => cues.push({ at, fn, args });
+
+function program(t0, opening) {
+  const levels = Array.from({ length: 14 }, (_, i) => .12 + .8 * i / 13);
+  if (opening) cue(t0, crown, WHITE, 16);
+  levels.forEach((h, i) => cue(t0 + .3 + i * .16, side, h, WHITE));   // 바닥→꼭대기 점화
+  cue(t0 + 2.7, crown, PINK, 24, 1.5);
+  for (let s = 4; s < FINALE; s += rnd(2.2, 3.4)) {                   // 측면 파도
+    const c = pick([WHITE, GOLD, CYAN, PINK, BLUE]), order = pick([levels, [...levels].reverse(), null]);
+    (order || levels).forEach((h, i) => cue(t0 + s + (order ? i * .09 : 0), side, h, c));
+  }
+  for (let s = 7; s < FINALE; s += rnd(1.8, 3)) cue(t0 + s, crown, pick([PINK, RED, VIOLET, GOLD, BLUE]), rnd(17, 24));
+  for (let s = 15; s < FINALE; s += rnd(.7, 1.5)) sky(t0 + s, rnd(9, 17));
+  for (let s = FINALE; s < END - 4; s += .1) {                        // 피날레
+    cue(t0 + s, side, pick(levels), pick([WHITE, GOLD]), 1.25);
+    if (Math.random() < .25) sky(t0 + s, rnd(12, 20));
+  }
+  for (let i = 0; i < 5; i++) cue(t0 + FINALE + i * 1.7, crown, pick(COLORS), 25, 1.5);
+  cue(t0 + FINALE + 8.5, burst, half, TOP - 2, min(44, half + 12), GOLD, 1.4, "willow");
+  cue(t0 + END, program, t0 + END, false);
+}
+
+// ---------- 시뮬레이션 ----------
+function step(d) {
+  const before = t;
+  t = midnight && t < 0 ? (Date.now() - midnight) / 1000 : t + d;
+  if (before < 0 && t >= 0) { t = 0; program(0, true); }
+  const due = cues.filter(c => c.at <= t);
+  cues = cues.filter(c => c.at > t);
+  for (const c of due) c.fn(...c.args);
+
+  trail.forEach((b, i) => {
+    const k = exp(-d / [.3, .8][i]);
+    for (let j = 0; j < b.length; j++) b[j] = b[j] < .004 ? 0 : b[j] * k;
+  });
+  const W2 = W * 2, floorY = hz * 2;
+  for (const p of parts) {
+    const x0 = p.x, y0 = p.y, k = exp(-p.drag * d);
+    p.vx *= k; p.vy = p.vy * k + p.grav * d;
+    p.x += p.vx * d; p.y += p.vy * d; p.age += d;
+    const a = p.age / p.life;
+    if (p.age < p.delay || a >= 1) continue;
+    const fade = min(1, 2.2 * (1 - a)) * (a > .55 ? rnd(.35, 1.2) : 1) * 1.5, hot = max(0, 1 - a * 3) * .6;
+    p.now = p.color.map(c => (c * (1 - hot) + hot) * fade);
+    const n = min(24, floor(max(abs(p.x - x0), abs(p.y - y0)) * u * 2) + 1), b = trail[p.long];
+    for (let s = 1; s <= n; s++) {
+      const x = floor((x0 + (p.x - x0) * s / n) * u * 2), y = floor((y0 + (p.y - y0) * s / n) * u * 2);
+      if (x < 0 || x >= W2 || y < 0 || y >= floorY) continue;
+      const o = (y * W2 + x) * 3;
+      for (let i = 0; i < 3; i++) if (b[o + i] < p.now[i]) b[o + i] = p.now[i];
+    }
+  }
+  parts = parts.filter(p => p.age < p.life);
+}
+
+// ---------- 그리기 ----------
+function blur(a) {
+  for (const [dx, dy] of [[1, 0], [0, 1], [1, 0], [0, 1]]) {
+    const out = new Float32Array(a.length);
+    for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) for (let i = 0; i < 3; i++) {
+      let v = 0;
+      for (let k = -2; k <= 2; k++) v += a[(clamp(y + dy * k, 0, sh - 1) * sw + clamp(x + dx * k, 0, sw - 1)) * 3 + i];
+      out[(y * sw + x) * 3 + i] = v / 5;
+    }
+    a = out;
+  }
+  return a;
+}
+function drawText(text, cy, maxW, maxH, color, k = 0) {
+  const rows = [0, 1, 2, 3, 4].map(r => [...text].map(c => FONT[c].split(" ")[r]).join("."));
+  const w = rows[0].length;
+  k = k || max(1, floor(min(maxW / w, maxH / 5)));
+  const x0 = floor((W - w * k) / 2), y0 = floor(cy - 2.5 * k);
+  if (y0 >= hz)                                        // 호수 반사광 위에서도 글씨가 읽히게
+    for (let y = y0 - k; y < y0 + 6 * k; y++) for (let x = x0 - 2 * k; x < x0 + (w + 2) * k; x++)
+      if (x >= 0 && x < W && y >= 0 && y < H) for (let i = 0; i < 3; i++) img[(y * W + x) * 3 + i] *= .3;
+  for (let y = 0; y < 5 * k; y++) for (let x = 0; x < w * k; x++)
+    if (rows[floor(y / k)][floor(x / k)] === "#" && x0 + x >= 0 && x0 + x < W && y0 + y >= 0 && y0 + y < H)
+      for (let i = 0; i < 3; i++) img[((y0 + y) * W + x0 + x) * 3 + i] = color[i];
+}
+function render(d) {
+  const W2 = W * 2, [A, B] = trail, small = new Float32Array(sw * sh * 3), F = fineI.data, amb = [0, 0, 0];
+  lit.fill(0);
+  for (let y = 0; y < hz * 2; y++) for (let x = 0; x < W2; x++) {
+    const j = y * W2 + x, o = j * 3, q = ((y >> 1) * W + (x >> 1)) * 3, s = ((y >> 3) * sw + (x >> 3)) * 3;
+    let peak = 0;
+    for (let i = 0; i < 3; i++) {
+      const v = max(A[o + i], B[o + i]);
+      if (v > peak) peak = v;
+      if (v) { small[s + i] += v / 64; amb[i] += v; if (lit[q + i] < v) lit[q + i] = v; }
+    }
+    if (peak) for (let i = 0; i < 3; i++) F[j * 4 + i] = 255 * (1 - exp(-2.4 * max(A[o + i], B[o + i]) / max(.35, min(1, peak))));
+    F[j * 4 + 3] = peak < .05 ? 0 : 255 * min(1, peak * 1.6);
+  }
+  for (let i = 0; i < 3; i++) amb[i] /= W2 * hz * 2;
+  const glow = blur(small), keep = .4 ** d;
+  for (let i = 0; i < smoke.length; i++) {
+    smoke[i] = smoke[i] * keep + glow[i] * (1 - keep);
+    glow[i] = glow[i] * 1.2 + smoke[i] * .8;
+  }
+  for (let y = 0; y < hz; y++) {
+    const gy = clamp((y - 1.5) / 4, 0, sh - 1.001), y1 = floor(gy), fy = gy - y1, yn = min(sh - 1, y1 + 1);
+    for (let x = 0; x < W; x++) {
+      const gx = clamp((x - 1.5) / 4, 0, sw - 1.001), x1 = floor(gx), fx = gx - x1, xn = min(sw - 1, x1 + 1);
+      const p = y * W + x;
+      for (let i = 0; i < 3; i++) {
+        const top = glow[(y1 * sw + x1) * 3 + i] * (1 - fx) + glow[(y1 * sw + xn) * 3 + i] * fx;
+        const bot = glow[(yn * sw + x1) * 3 + i] * (1 - fx) + glow[(yn * sw + xn) * 3 + i] * fx;
+        img[p * 3 + i] = bg[p * 3 + i] + top * (1 - fy) + bot * fy + bld[p] * amb[i];
+      }
+    }
+  }
+  const mix = .5 + .5 * sin(t * .35);
+  const tint = t < 0 ? [.25, .45, 1] : [.12 * mix + .55 * (1 - mix), .3 * mix + .15 * (1 - mix), mix + .9 * (1 - mix)];
+  for (const { i: p, h, shade, beam, win } of tower) {  // 카운트다운 동안 아래에서부터 빛이 차오른다
+    const on = t < 0 ? (t > -10 && h < (t + 10) / 10 ? 1 : 0) : .72 + .28 * sin(h * 9 - t * 4), w = win > .8 ? .3 : .06;
+    for (let i = 0; i < 3; i++) {
+      const body = [.05, .06, .12][i] + w * [1, .8, .5][i] + tint[i] * on * (.35 + .65 * win) * .8;
+      const g = img[p * 3 + i] - bg[p * 3 + i];
+      img[p * 3 + i] = body * shade + (beam ? [.6, .65, .75][i] * on : 0) + g + amb[i] * .8;
+    }
+  }
+  if (t < 0) {
+    const s = ceil(-t), z = v => String(v).padStart(2, "0");
+    if (t >= -10) drawText(String(s), H * .13, W * .5, H * .17, [1.6, 1.3, .8].map(c => c * (.45 + .55 * (-t % 1))));
+    else drawText(`${z(floor(s / 3600))}:${z(floor(s / 60) % 60)}:${z(s % 60)}`, H * .13, W * .7, H * .1, [.75, .7, .6]);
+  }
+  for (let j = 0; j < hz * W * 3; j++) lit[j] += img[j];
+
+  // 호수: 위 장면을 세로로 압축해 뒤집고 물결로 흔든다
+  const n = H - hz, ratio = hz / n * .95;
+  for (let k = 0; k < n; k++) {
+    const wob = Math.round(sin(k * 1.9 + t * 2.6) * (.4 + k * .09));
+    const src = [0, 1, 2, 3].map(j => max(0, floor(hz - 1 - k * ratio - j * ratio / 4)) * W);
+    for (let x = 0; x < W; x++) {
+      const sx = clamp(x + wob, 0, W - 1), rip = (.6 + .4 * sin(x * .55 + k * 2.3 + t * 1.7)) * .75;
+      for (let i = 0; i < 3; i++)
+        img[((hz + k) * W + x) * 3 + i] = src.reduce((a, r) => a + lit[(r + sx) * 3 + i], 0) / 4 * rip + [.012, .02, .045][i];
+    }
+  }
+  const greet = (t > 1 && t < 11) || t > FINALE;
+  hi.classList.toggle("on", greet);
+  if (greet) {
+    const c = [2.2, 1.7, .9].map(v => v * (.85 + .15 * sin(t * 5)));
+    if (W > H) drawText(`HAPPY NEW YEAR ${year}`, hz + n * .4, W * .92, n * .5, c);
+    else {                                             // 세로 화면은 두 줄로
+      const k = max(1, floor(min(W * .9 / 53, n * .25 / 5)));
+      drawText("HAPPY NEW YEAR", hz + n * .22, 0, 0, c, k);
+      drawText(String(year), hz + n * .22 + 7 * k, 0, 0, c, k);
+    }
+  }
+
+  const O = baseI.data;
+  for (let p = 0; p < W * H; p++) {
+    for (let i = 0; i < 3; i++) O[p * 4 + i] = 255 * (1 - exp(-1.35 * img[p * 3 + i]));
+    O[p * 4 + 3] = 255;
+  }
+  baseX.putImageData(baseI, 0, 0); fineX.putImageData(fineI, 0, 0);
+  ctx.imageSmoothingEnabled = dotX.imageSmoothingEnabled = false;
+  ctx.drawImage(baseC, 0, 0, cv.width, cv.height);
+  dotX.globalCompositeOperation = "copy";
+  dotX.drawImage(fineC, 0, 0, dotC.width, dotC.height);
+  dotX.globalCompositeOperation = "destination-in";
+  dotX.drawImage(maskC, 0, 0);
+  ctx.drawImage(dotC, 0, 0);
+
+  const D = cv.width / W;                              // 줄기 끝의 별
+  ctx.font = `bold ${D * 2.2}px ui-monospace, Menlo, Consolas, monospace`;
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  for (const p of parts) {
+    const a = p.age / p.life;
+    if (!p.glyph || a < .35 || a > .9 || p.y > BASE - 2) continue;
+    ctx.fillStyle = `rgb(${p.now.map(c => 255 * min(1, c * .7 + .3))})`;
+    ctx.fillText(p.glyph, p.x * u * D, p.y * u * D);
+  }
+}
+
+// ---------- 실행 ----------
+let last = 0;
+function loop(ms) {
+  requestAnimationFrame(loop);
+  if (ms - last < 30) return;                          // 초당 약 30프레임
+  const d = min(.1, (ms - last) / 1000);
+  last = ms;
+  step(d); render(d);
+}
+addEventListener("resize", resize);
+cv.addEventListener("pointerdown", e => {
+  const y = e.clientY / S / u;
+  if (y < BASE) burst(e.clientX / S / u, y, rnd(10, 16), pick(COLORS), 1.2, pick(["peony", "pistil"]));
+});
+resize();
+if (matchMedia("(prefers-reduced-motion: reduce)").matches) {  // 움직임에 민감하면 직접 시작
+  render(0);
+  startBtn.hidden = false;
+  startBtn.onclick = () => { startBtn.remove(); requestAnimationFrame(loop); };
+} else requestAnimationFrame(loop);
+</script>
+</body>
+</html>
